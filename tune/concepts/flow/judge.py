@@ -1,3 +1,4 @@
+from datetime import timedelta
 from typing import Any, Callable, Dict, Optional
 
 from tune.concepts.flow.report import TrialReport
@@ -5,6 +6,9 @@ from tune.concepts.flow.trial import Trial
 
 
 class TrialDecision:
+    # Reason used when a rung is not completed within its time window
+    RUNG_TIMEOUT = "rung timeout"
+
     def __init__(
         self,
         report: TrialReport,
@@ -65,6 +69,11 @@ class TrialDecision:
         return self._reason
 
     @property
+    def is_rung_timeout(self) -> bool:
+        """Whether the decision was caused by a rung time window timeout"""
+        return self._reason == TrialDecision.RUNG_TIMEOUT
+
+    @property
     def metadata(self) -> Dict[str, Any]:
         return self._metadata
 
@@ -86,6 +95,15 @@ class TrialJudge:
 
     def get_budget(self, trial: Trial, rung: int) -> float:  # pragma: no cover
         raise NotImplementedError
+
+    def get_time_budget(
+        self, trial: Trial, rung: int
+    ) -> Optional[timedelta]:
+        """The wall clock completion window of ``rung`` for ``trial``.
+
+        :return: ``None`` means there is no time limit for the rung.
+        """
+        return None
 
     def judge(self, report: TrialReport) -> TrialDecision:  # pragma: no cover
         raise NotImplementedError
@@ -111,6 +129,11 @@ class RemoteTrialJudge(TrialJudge):
     def get_budget(self, trial: Trial, rung: int) -> float:
         return self._entrypoint("get_budget", dict(trial=trial, rung=rung))
 
+    def get_time_budget(
+        self, trial: Trial, rung: int
+    ) -> Optional[timedelta]:
+        return self._entrypoint("get_time_budget", dict(trial=trial, rung=rung))
+
 
 class NoOpTrailJudge(TrialJudge):
     def can_accept(self, trial: Trial) -> bool:  # pragma: no cover
@@ -118,6 +141,11 @@ class NoOpTrailJudge(TrialJudge):
 
     def get_budget(self, trial: Trial, rung: int) -> float:  # pragma: no cover
         return 0.0
+
+    def get_time_budget(  # pragma: no cover
+        self, trial: Trial, rung: int
+    ) -> Optional[timedelta]:
+        return None
 
     def judge(self, report: TrialReport) -> TrialDecision:  # pragma: no cover
         self.monitor.on_report(report)
@@ -135,6 +163,8 @@ class TrialCallback:
             return self._judge.judge(kwargs["report"])
         if name == "get_budget":
             return self._judge.get_budget(kwargs["trial"], kwargs["rung"])
+        if name == "get_time_budget":
+            return self._judge.get_time_budget(kwargs["trial"], kwargs["rung"])
         raise NotImplementedError  # pragma: no cover
 
 

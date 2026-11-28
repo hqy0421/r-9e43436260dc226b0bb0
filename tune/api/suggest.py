@@ -202,9 +202,21 @@ def suggest_by_continuous_asha(
     partition_keys: Optional[List[str]] = None,
     top_n: int = 1,
     monitor: Any = None,
+    rung_time_budget: Any = None,
     execution_engine: Any = None,
     execution_engine_conf: Any = None,
 ) -> List[TrialReport]:
+    """Continuous ASHA suggestion with optional per-rung time windows.
+
+    :param rung_time_budget: wall clock completion window for rungs. It can
+      be a single value (applied to every rung) or a list with the same
+      length as ``plan``. Each value must be convertible by
+      :func:`~triad.utils.convert.to_timedelta` (for example ``"10min"``),
+      and ``None`` means no time limit. A rung that cannot be completed
+      within its window is stopped without participating in promotion, and
+      its incomplete output never overwrites the previously confirmed
+      checkpoint. Defaults to None.
+    """
     assert_or_throw(
         not space.has_stochastic,
         TuneCompileError(
@@ -226,6 +238,7 @@ def suggest_by_continuous_asha(
         plan=plan,
         checkpoint_path=temp_path,
         monitor=monitor,
+        rung_time_budget=rung_time_budget,
     )
     study.result(top_n).yield_dataframe_as("result")
 

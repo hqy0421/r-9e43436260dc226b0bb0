@@ -8,6 +8,10 @@ TUNE_REPORT_ID = TUNE_PREFIX + "trail_id__"
 TUNE_REPORT_METRIC = TUNE_PREFIX + "metric__"
 TUNE_REPORT = TUNE_PREFIX + "report__"
 
+# Set on a TrialReport's metadata when the rung could not be completed
+# within its time window (wall clock).
+TUNE_REPORT_RUNG_TIMEOUT = TUNE_PREFIX + "rung_timeout__"
+
 TUNE_REPORT_ADD_SCHEMA = (
     f"{TUNE_REPORT_ID}:str,{TUNE_REPORT_METRIC}:double,{TUNE_REPORT}:str"
 )

@@ -79,6 +79,25 @@ class TrialReport:
             log_time=self.log_time,
         )
 
+    def copy_with(self, **kwargs: Any) -> "TrialReport":
+        """Construct a new object based on the current one with overrides.
+
+        Supported keyword arguments are the same as the constructor of
+        :class:`~.TrialReport`.
+        """
+        data = dict(
+            trial=self.trial,
+            metric=self.metric,
+            params=self._params,
+            metadata=self._metadata,
+            cost=self._cost,
+            rung=self._rung,
+            sort_metric=self._sort_metric,
+            log_time=self.log_time,
+        )
+        data.update(kwargs)
+        return TrialReport(**data)
+
     def __repr__(self) -> str:
         return repr(
             dict(

@@ -1,9 +1,11 @@
+from datetime import timedelta
 from typing import Dict, Optional, Type
 
 from fsspec.implementations.dirfs import DirFileSystem
 from tensorflow import keras
 
 from tune import IterativeObjectiveFunc, TrialReport
+from tune.iterative.objective import RungResult
 from tune_tensorflow.spec import KerasTrainingSpec
 from tune_tensorflow.utils import extract_keras_spec
 
@@ -42,7 +44,12 @@ class KerasObjective(IterativeObjectiveFunc):
         with fs.open("epoch", "r") as f:
             self._epochs = int(f.read())
 
-    def run_single_rung(self, budget: float) -> TrialReport:
+    def run_single_rung(
+        self, budget: float, time_budget: Optional[timedelta] = None
+    ) -> RungResult:
+        # Keras fit is a blocking call per rung, so the time budget can not
+        # preempt an in-flight fit. It is enforced between rungs by the
+        # framework; a fit that itself exceeds the window will still finish.
         trial = self.current_trial
         fit_args, fit_kwargs = self.spec.get_fit_params()
         fit_kwargs = dict(fit_kwargs)
@@ -52,7 +59,8 @@ class KerasObjective(IterativeObjectiveFunc):
         h = self.model.fit(*fit_args, **fit_kwargs)
         metric = self.spec.get_fit_metric(h)
         self._epochs += int(budget)
-        return TrialReport(trial=trial, metric=metric, cost=budget, rung=self.rung)
+        report = TrialReport(trial=trial, metric=metric, cost=budget, rung=self.rung)
+        return RungResult(report)
 
     def initialize(self) -> None:
         spec = extract_keras_spec(self.current_trial.params, self._type_dict)

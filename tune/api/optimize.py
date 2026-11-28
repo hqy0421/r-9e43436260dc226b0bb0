@@ -106,8 +106,19 @@ def optimize_by_continuous_asha(
     trial_early_stop: Optional[
         Callable[[TrialReport, List[TrialReport], List[RungHeap]], bool]
     ] = None,
+    rung_time_budget: Any = None,
     monitor: Any = None,
 ) -> StudyResult:
+    """Continuous ASHA optimization with optional per-rung time windows.
+
+    :param rung_time_budget: wall clock completion window for rungs. It can
+      be a single value (applied to every rung) or a list with the same
+      length as ``plan``. Each value must be convertible by
+      :func:`~triad.utils.convert.to_timedelta`, and ``None`` means no time
+      limit. A rung that cannot be completed within its window is stopped
+      without participating in promotion; its incomplete output never
+      overwrites the previously confirmed checkpoint. Defaults to None.
+    """
     _objective = parse_iterative_objective(objective)
     _monitor = parse_monitor(monitor)
     checkpoint_path = TUNE_OBJECT_FACTORY.get_path_or_temp(checkpoint_path)
@@ -116,6 +127,7 @@ def optimize_by_continuous_asha(
         always_checkpoint=always_checkpoint,
         study_early_stop=study_early_stop,
         trial_early_stop=trial_early_stop,
+        rung_time_budget=rung_time_budget,
         monitor=_monitor,
     )
     path = os.path.join(checkpoint_path, str(uuid4()))

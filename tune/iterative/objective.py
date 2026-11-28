@@ -1,5 +1,7 @@
 import tempfile
-from typing import Callable, List, Optional
+from datetime import timedelta
+from time import monotonic
+from typing import Callable, List, NamedTuple, Optional
 from uuid import uuid4
 
 import cloudpickle
@@ -8,6 +10,19 @@ from fsspec.implementations.dirfs import DirFileSystem
 
 from tune.concepts.checkpoint import Checkpoint
 from tune.concepts.flow import Monitor, Trial, TrialDecision, TrialJudge, TrialReport
+from tune.constants import TUNE_REPORT_RUNG_TIMEOUT
+
+
+class RungResult(NamedTuple):
+    """The outcome of running one rung.
+
+    :param report: the last report produced within the rung
+    :param timed_out: whether the rung's wall clock completion window
+      expired before the cost budget was fully consumed
+    """
+
+    report: TrialReport
+    timed_out: bool = False
 
 
 class IterativeObjectiveFunc:
@@ -45,13 +60,39 @@ class IterativeObjectiveFunc:
     def run_single_iteration(self) -> TrialReport:  # pragma: no cover
         raise NotImplementedError
 
-    def run_single_rung(self, budget: float) -> TrialReport:
+    def run_single_rung(
+        self, budget: float, time_budget: Optional[timedelta] = None
+    ) -> RungResult:
+        """Run iterations until the cost ``budget`` is consumed or the
+        wall clock ``time_budget`` expires.
+
+        :param budget: cost budget of the rung
+        :param time_budget: wall clock completion window of the rung.
+          ``None`` means no time limit.
+        :return: a :class:`~.RungResult` containing the last report and
+          whether the rung timed out
+
+        .. note::
+
+            The time window is only checked between iterations, so an
+            iteration that is already running will never be killed.
+            A timeout can only be observed after at least one iteration
+            has returned a report.
+        """
         used = 0.0
+        deadline = (
+            None
+            if time_budget is None
+            else monotonic() + time_budget.total_seconds()
+        )
         while True:
             current_report = self.run_single_iteration()
             used += current_report.cost
+            report = current_report.with_cost(used)
             if used >= budget:
-                return current_report.with_cost(used)
+                return RungResult(report, timed_out=False)
+            if deadline is not None and monotonic() >= deadline:
+                return RungResult(report, timed_out=True)
 
     def run(
         self,
@@ -74,20 +115,35 @@ class IterativeObjectiveFunc:
                 self.load_checkpoint(checkpoint.latest)
             budget = judge.get_budget(trial, self.rung)
             while budget > 0:
-                report = self.run_single_rung(budget)
-                report = report.with_rung(self.rung).with_sort_metric(
-                    self.generate_sort_metric(report.metric)
+                time_budget = judge.get_time_budget(trial, self.rung)
+                rung_report, timed_out = self.run_single_rung(
+                    budget, time_budget
                 )
+                report = rung_report.with_rung(self.rung).with_sort_metric(
+                    self.generate_sort_metric(rung_report.metric)
+                )
+                if timed_out:
+                    # The rung is not completed, so it can never be promoted.
+                    # No checkpoint is written, the previously confirmed
+                    # checkpoint (if any) stays recoverable.
+                    report = self._mark_timeout(report)
                 decision = judge.judge(report)
-                if decision.should_checkpoint:
+                if not timed_out and decision.should_checkpoint:
                     with checkpoint.create() as fs:
                         with fs.open("__RUNG__", "w") as f:
                             f.write(str(self.rung))
                         self.save_checkpoint(fs)
+                if timed_out or decision.should_stop:
+                    break
                 budget = decision.budget
                 self._rung += 1
         finally:
             self.finalize()
+
+    def _mark_timeout(self, report: TrialReport) -> TrialReport:
+        metadata = dict(report.metadata)
+        metadata[TUNE_REPORT_RUNG_TIMEOUT] = True
+        return report.copy_with(metadata=metadata)
 
 
 def validate_iterative_objective(
